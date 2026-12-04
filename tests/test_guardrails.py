@@ -68,13 +68,91 @@ def test_destructive_statements_blocked(sql: str) -> None:
         apply_guardrails(sql)
 
 
-def test_select_with_embedded_drop_in_string_is_blocked_for_safety() -> None:
-    # Conservative: even a literal that looks like DDL trips the
-    # forbidden-keyword sweep. We prefer false positives here over
-    # the hypothetical case where bypass works.
+def test_keywords_inside_string_literals_do_not_block() -> None:
+    # A string literal can't execute anything in Postgres (dynamic-SQL
+    # helpers like query_to_xml are blocked by FORBIDDEN_FUNCTION), so
+    # keyword matching only looks at real SQL tokens. This avoids false
+    # blocks on ordinary values such as 'do not ship'.
+    res = apply_guardrails("SELECT 'DROP TABLE customers' AS x")
+    assert "FORBIDDEN_KEYWORD" in res.rules_passed
+    res = apply_guardrails("SELECT * FROM orders WHERE status <> 'do not ship' LIMIT 5")
+    assert "FORBIDDEN_KEYWORD" in res.rules_passed
+
+
+def test_keyword_hidden_in_comment_is_ignored_but_real_keyword_blocks() -> None:
+    apply_guardrails("SELECT 1 AS x -- DROP TABLE customers")
+    with pytest.raises((GuardrailViolation, SqlSyntaxError)):
+        apply_guardrails("SELECT 1 /* harmless */ ; DROP TABLE customers")
+
+
+# --------------------------------------------------------------------- #
+# Dangerous functions, system catalogs, SELECT INTO, row locks          #
+# --------------------------------------------------------------------- #
+@pytest.mark.parametrize("sql", [
+    "SELECT pg_sleep(30)",
+    "SELECT set_config('statement_timeout', '0', false)",
+    "SELECT current_setting('data_directory')",
+    "SELECT pg_advisory_lock(42)",
+    "SELECT pg_terminate_backend(123)",
+    "SELECT pg_read_file('/etc/passwd')",
+    "SELECT * FROM pg_ls_dir('.') AS f",
+    "SELECT lo_import('/etc/passwd')",
+    "SELECT nextval('orders_order_id_seq')",
+    "SELECT version()",
+    "SELECT query_to_xml('DELETE FROM customers', true, true, '')",
+    "SELECT PG_CATALOG.PG_SLEEP(1)",
+])
+def test_dangerous_functions_blocked(sql: str) -> None:
     with pytest.raises(GuardrailViolation) as info:
-        apply_guardrails("SELECT 'DROP TABLE customers' AS x")
-    assert info.value.rule == "FORBIDDEN_KEYWORD"
+        apply_guardrails(sql)
+    assert info.value.rule in {"FORBIDDEN_FUNCTION", "FORBIDDEN_KEYWORD"}
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT rolname, rolsuper FROM pg_roles",
+    "SELECT * FROM pg_catalog.pg_user",
+    "SELECT query FROM pg_stat_activity",
+    "SELECT table_name FROM information_schema.tables",
+    'SELECT * FROM "pg_catalog"."pg_authid"',
+])
+def test_system_catalogs_blocked(sql: str) -> None:
+    with pytest.raises(GuardrailViolation) as info:
+        apply_guardrails(sql)
+    assert info.value.rule == "SYSTEM_CATALOG"
+
+
+def test_select_into_blocked() -> None:
+    with pytest.raises(GuardrailViolation) as info:
+        apply_guardrails("SELECT * INTO stolen FROM customers")
+    assert info.value.rule == "STATEMENT_TYPE"
+
+
+def test_row_locking_blocked() -> None:
+    with pytest.raises(GuardrailViolation) as info:
+        apply_guardrails("SELECT * FROM orders FOR UPDATE")
+    assert info.value.rule == "STATEMENT_TYPE"
+
+
+def test_common_analytics_functions_still_allowed() -> None:
+    sql = """
+        SELECT date_trunc('month', order_date) AS m,
+               COUNT(*), ROUND(AVG(total_amount)::numeric, 2),
+               COALESCE(MAX(shipping_country), 'n/a'),
+               EXTRACT(YEAR FROM order_date) AS y
+        FROM orders
+        GROUP BY 1, 5
+        ORDER BY 1
+        LIMIT 12
+    """
+    res = apply_guardrails(sql)
+    assert {"FORBIDDEN_FUNCTION", "SYSTEM_CATALOG"} <= set(res.rules_passed)
+
+
+def test_max_plan_rows_checks_every_node() -> None:
+    from app.sql.guardrails import _max_plan_rows
+
+    plan = {"Plan Rows": 1, "Plans": [{"Plan Rows": 50_000_000, "Plans": [{"Plan Rows": 10}]}]}
+    assert _max_plan_rows(plan) == 50_000_000
 
 
 # --------------------------------------------------------------------- #

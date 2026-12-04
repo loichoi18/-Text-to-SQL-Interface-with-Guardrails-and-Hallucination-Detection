@@ -12,6 +12,7 @@ directly into the prompt the LLM sees, so it should be:
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Iterable
 
@@ -63,26 +64,46 @@ class SchemaInfo:
 
 
 _LOW_CARDINALITY_THRESHOLD = 12
-_SAMPLE_LIMIT = 5
 _SAMPLEABLE_TYPE_PREFIXES = ("VARCHAR", "TEXT", "CHAR", "ENUM")
+
+# Column names that usually hold personal data. Their values are never
+# sampled into the LLM prompt or the /v1/schema response.
+_PII_COLUMN_RE = re.compile(
+    r"(e?mail|name|phone|mobile|address|street|postcode|zip|ssn|passport|"
+    r"dob|birth|password|token|secret|iban|card|ip_addr)",
+    re.IGNORECASE,
+)
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
 
 
 def _maybe_sample_values(engine: Engine, table: str, column: str, sql_type: str) -> list[str]:
+    """Sample values only for enum-like (low-cardinality) text columns.
+
+    High-cardinality columns are skipped entirely: their values are mostly
+    row data (often personal data) and don't help the model write WHERE
+    clauses the way category names do.
+    """
     upper = sql_type.upper()
     if not any(upper.startswith(p) for p in _SAMPLEABLE_TYPE_PREFIXES):
         return []
+    if _PII_COLUMN_RE.search(column):
+        return []
+    col, tbl = _quote_ident(column), _quote_ident(table)
     try:
         with engine.connect() as conn:
             distinct_count = conn.execute(
-                text(f'SELECT COUNT(DISTINCT "{column}") FROM "{table}"')
+                text(f"SELECT COUNT(DISTINCT {col}) FROM {tbl}")
             ).scalar() or 0
-            if distinct_count == 0:
+            if distinct_count == 0 or distinct_count > _LOW_CARDINALITY_THRESHOLD:
                 return []
-            limit = distinct_count if distinct_count <= _LOW_CARDINALITY_THRESHOLD else _SAMPLE_LIMIT
+            limit = distinct_count
             rows = conn.execute(
                 text(
-                    f'SELECT DISTINCT "{column}" FROM "{table}" '
-                    f'WHERE "{column}" IS NOT NULL ORDER BY "{column}" LIMIT {limit}'
+                    f"SELECT DISTINCT {col} FROM {tbl} "
+                    f"WHERE {col} IS NOT NULL ORDER BY {col} LIMIT {int(limit)}"
                 )
             ).fetchall()
             return [str(r[0]) for r in rows]
