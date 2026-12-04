@@ -96,3 +96,21 @@ def test_session_state_does_not_leak_between_pooled_connections() -> None:
         conn.commit()
     with engine.connect() as conn:
         assert conn.execute(text("SHOW application_name")).scalar() != "leaked"
+
+
+def test_unreachable_database_does_not_leak_connection_details(monkeypatch) -> None:
+    import app.db.session as session
+    from app.config import get_settings
+    from app.sql.executor import QueryExecutionError
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg2://readonly_user:x@127.0.0.1:1/shop")
+    get_settings.cache_clear()
+    session._read_engine = None
+    try:
+        with pytest.raises(QueryExecutionError) as info:
+            _run("SELECT 1")
+        assert info.value.rule == "DATABASE_UNAVAILABLE"
+        assert "127.0.0.1" not in info.value.message
+    finally:
+        get_settings.cache_clear()
+        session._read_engine = None

@@ -15,3 +15,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Keep the image on the Python version CI tests (3.12). New Python
+      # minors break native ML wheels (transformers' `kernels` on 3.15);
+      # bump this together with ci.yml after the stack supports it.
+      - dependency-name: python
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
