@@ -77,14 +77,18 @@ class LLMClient:
         system: str,
         user: str,
         max_tokens: int = 1500,
-        temperature: float = 0.0,
     ) -> GeneratedSQL:
-        """Call the LLM and force structured output via tool use."""
+        """Call the LLM and force structured output via tool use.
+
+        Sampling parameters (temperature, top_p) are no longer part of the
+        Anthropic SDK's Messages API (removed in SDK 1.0), so diversity for
+        the multi-query check comes from its system prompt, which asks for
+        a structurally different solution.
+        """
         assert self._client is not None
         resp = self._client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
-            temperature=temperature,
             system=system,
             tools=[GENERATE_SQL_TOOL_SCHEMA],
             tool_choice={"type": "tool", "name": "submit_sql_answer"},
@@ -107,13 +111,11 @@ class LLMClient:
         system: str,
         user: str,
         max_tokens: int = 400,
-        temperature: float = 0.0,
     ) -> str:
         assert self._client is not None
         resp = self._client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
-            temperature=temperature,
             system=system,
             messages=[{"role": "user", "content": user}],
         )

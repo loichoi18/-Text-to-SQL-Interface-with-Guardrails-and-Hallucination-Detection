@@ -158,20 +158,33 @@ def _check_forbidden_keywords(parsed: ParsedSQL) -> None:
         )
 
 
-def _function_name(func: sqlglot.expressions.Func) -> str:
+def _function_names(func: sqlglot.expressions.Func) -> set[str]:
+    """Names a function node can go by: sqlglot's own name and the name it
+    renders to in Postgres SQL (what the server will actually execute).
+    Checking both keeps the rule stable across sqlglot versions, which
+    turn more and more functions into typed nodes (e.g. version() ->
+    CurrentVersion)."""
+    names: set[str] = set()
     if isinstance(func, sqlglot.expressions.Anonymous):
-        return str(func.name).lower()
-    return func.sql_name().lower()
+        names.add(str(func.name).lower())
+    else:
+        names.add(func.sql_name().lower())
+    try:
+        rendered = func.sql(dialect="postgres")
+        names.add(rendered.split("(", 1)[0].strip().strip('"').lower())
+    except Exception:
+        pass
+    return {n for n in names if n}
 
 
 def _check_functions(parsed: ParsedSQL) -> None:
     for func in parsed.ast.find_all(sqlglot.expressions.Func):
-        name = _function_name(func)
-        if name in FORBIDDEN_FUNCTIONS or name.startswith(FORBIDDEN_FUNCTION_PREFIXES):
-            raise GuardrailViolation(
-                "FORBIDDEN_FUNCTION",
-                f"Function {name}() is not allowed in generated queries.",
-            )
+        for name in _function_names(func):
+            if name in FORBIDDEN_FUNCTIONS or name.startswith(FORBIDDEN_FUNCTION_PREFIXES):
+                raise GuardrailViolation(
+                    "FORBIDDEN_FUNCTION",
+                    f"Function {name}() is not allowed in generated queries.",
+                )
 
 
 def _check_system_catalogs(parsed: ParsedSQL) -> None:

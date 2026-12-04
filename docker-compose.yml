@@ -39,7 +39,7 @@ services:
       # The API only ever holds the SELECT-only credentials. Schema
       # introspection also runs as readonly_user, so no superuser secret
       # lives in this container.
-      DATABASE_URL: postgresql+psycopg2://readonly_user:${READONLY_PASSWORD}@db:5432/${POSTGRES_DB:-shop}
+      DATABASE_URL: postgresql+psycopg2://readonly_user:${READONLY_PASSWORD:?Set READONLY_PASSWORD in .env}@db:5432/${POSTGRES_DB:-shop}
       API_KEY: ${API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8501}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-20}
@@ -64,6 +64,11 @@ services:
     ports:
       - "127.0.0.1:8501:8501"
     command: streamlit run frontend/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   postgres_data:

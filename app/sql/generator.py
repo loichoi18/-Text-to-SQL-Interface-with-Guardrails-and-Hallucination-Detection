@@ -30,4 +30,4 @@ def generate_alternative_sql(
     approach. Used by the multi-query validator.
     """
     user_prompt = build_generation_prompt(question, schema, table_subset)
-    return client.generate_sql(system=ALT_SOLUTION_SYSTEM, user=user_prompt, temperature=0.3)
+    return client.generate_sql(system=ALT_SOLUTION_SYSTEM, user=user_prompt)
