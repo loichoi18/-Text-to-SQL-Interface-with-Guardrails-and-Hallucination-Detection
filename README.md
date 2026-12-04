@@ -8,7 +8,7 @@
 [![CI](https://github.com/loichoi18/-Text-to-SQL-Interface-with-Guardrails-and-Hallucination-Detection/actions/workflows/ci.yml/badge.svg)](https://github.com/loichoi18/-Text-to-SQL-Interface-with-Guardrails-and-Hallucination-Detection/actions/workflows/ci.yml)
 
 The bar isn't *"can an LLM generate SQL?"* (every demo can do that) but
-*"would compliance approve this for production?"* — every generated
+*"would compliance approve this for production?"* - every generated
 query has to be safe, auditable, and verifiable.
 
 ---
@@ -147,10 +147,10 @@ docker compose up --build -d
 
 This starts:
 
-* `db` — PostgreSQL 16, seeded with the e-commerce schema and 240 orders
+* `db` - PostgreSQL 16, seeded with the e-commerce schema and 240 orders
   worth of sample data on first boot.
-* `api` — FastAPI on `http://localhost:8000` (Swagger at `/docs`).
-* `frontend` — Streamlit on `http://localhost:8501`.
+* `api` - FastAPI on `http://localhost:8000` (Swagger at `/docs`).
+* `frontend` - Streamlit on `http://localhost:8501`.
 
 All ports are bound to `127.0.0.1`, so nothing is reachable from your
 network by default.
