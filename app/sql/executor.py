@@ -71,6 +71,12 @@ def run_safely(sql: str, *, capture_explain: bool = True) -> ExecutionResult:
             ) from exc
         if sqlstate == "42501":
             raise QueryExecutionError("PERMISSION_DENIED", db_error_message(exc)) from exc
+        if sqlstate is None:
+            # Connection-level failure (DB down, network). Don't echo host,
+            # socket path or port back to the client.
+            raise QueryExecutionError(
+                "DATABASE_UNAVAILABLE", "Database unavailable. Try again shortly."
+            ) from exc
         raise QueryExecutionError("EXECUTION_ERROR", db_error_message(exc)) from exc
 
 
