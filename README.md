@@ -40,7 +40,7 @@ query has to be safe, auditable, and verifiable.
               ┌────────────────────────┼────────────────────────┐
               ▼                        ▼                        ▼
       Schema introspection      LLM SQL generation        LLM alternative SQL
-      (SQLAlchemy + pg_class)   (Claude, structured       (different approach;
+      (SQLAlchemy + pg_class)   (Gemini, structured       (different approach;
                                  tool-use output)          used for agreement)
               │                        │                        │
               └────────────────────────┴───── prompt ───────────┘
@@ -81,7 +81,7 @@ query has to be safe, auditable, and verifiable.
 | Component        | Choice                              | Why                                    |
 | ---------------- | ----------------------------------- | -------------------------------------- |
 | Language         | Python 3.12                         | Standard for data tooling              |
-| LLM              | Anthropic Claude Sonnet (tool-use)  | Strong structured output               |
+| LLM              | Google Gemini (structured JSON output) | Free tier, native JSON-schema output |
 | Database         | PostgreSQL 16 (Docker)              | Real SQL engine, not SQLite            |
 | ORM / reflection | SQLAlchemy 2.0                      | Schema introspection, drivers          |
 | SQL parsing      | sqlparse + sqlglot                  | Lexer + AST checks for guardrails      |
@@ -100,7 +100,7 @@ text-to-sql-guardrails/
 ├── app/                        FastAPI service
 │   ├── main.py                 app factory + logging
 │   ├── config.py               pydantic-settings (env vars)
-│   ├── llm/                    Anthropic client + prompts
+│   ├── llm/                    Gemini client + prompts
 │   ├── schema/                 introspection + embedding-based filter
 │   ├── sql/                    generator, validator, guardrails, executor
 │   ├── validation/             back-translation, sanity, multi-query, confidence
@@ -135,7 +135,7 @@ text-to-sql-guardrails/
 git clone <your-fork>
 cd text-to-sql-guardrails
 cp .env.example .env
-# Open .env and set ANTHROPIC_API_KEY, POSTGRES_PASSWORD,
+# Open .env and set GEMINI_API_KEY, POSTGRES_PASSWORD,
 # READONLY_PASSWORD and API_KEY. Compose refuses to start without them.
 ```
 
@@ -168,6 +168,9 @@ Open `http://localhost:8501` and ask:
 
 ```bash
 docker compose exec api python evals/run_evals.py
+# On the Gemini free tier, space the questions out to stay under the
+# per-minute limit:
+docker compose exec api python evals/run_evals.py --delay 10
 ```
 
 The runner sends all 52 golden questions through the API and writes a
@@ -325,6 +328,12 @@ curl -s http://localhost:8000/v1/query \
 ---
 
 ## Known limitations
+
+* The LLM is Google Gemini. On the **free tier**, Google may use prompts
+  to improve its products and enforces low per-minute/per-day limits; the
+  client retries 429s with backoff. Use a paid key for anything private.
+* Gemini model IDs change over time; set `GEMINI_MODEL` in `.env` to a
+  current one from Google AI Studio.
 
 * History and feedback are in memory (bounded) and reset on restart.
 * The rate limiter is per process; with several replicas, move it to

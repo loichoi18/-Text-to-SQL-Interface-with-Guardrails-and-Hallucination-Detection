@@ -117,12 +117,15 @@ def _post_query(api_base: str, question: str) -> dict[str, Any]:
     return r.json()
 
 
-def evaluate(api_base: str) -> list[Outcome]:
+def evaluate(api_base: str, delay_s: float = 0.0) -> list[Outcome]:
     cases = json.loads(GOLDEN_PATH.read_text())
     engine = _read_only_engine()
     outcomes: list[Outcome] = []
 
-    for case in cases:
+    for i, case in enumerate(cases):
+        if delay_s and i:
+            # Spread requests out for rate-limited (e.g. Gemini free-tier) keys.
+            time.sleep(delay_s)
         qid = case["id"]
         question = case["question"]
         category = case.get("category", "?")
@@ -234,10 +237,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--api", default=os.getenv("API_BASE_URL", "http://localhost:8000"))
     parser.add_argument("--out", default=str(RESULTS_DIR / f"results-{int(time.time())}.json"))
+    parser.add_argument(
+        "--delay", type=float, default=float(os.getenv("EVAL_DELAY_S", "0")),
+        help="Seconds to wait between questions (use ~10 on the Gemini free tier).",
+    )
     args = parser.parse_args()
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    outcomes = evaluate(args.api)
+    outcomes = evaluate(args.api, delay_s=args.delay)
     summary  = summarise(outcomes)
     payload = {
         "summary":  summary,

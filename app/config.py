@@ -14,9 +14,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # --- LLM ---
-    anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
-    anthropic_model:   str = Field(default="claude-sonnet-4-5-20250929", validation_alias="ANTHROPIC_MODEL")
+    # --- LLM (Google Gemini) ---
+    gemini_api_key: str = Field(default="", validation_alias="GEMINI_API_KEY")
+    # Model IDs change often: copy the current one from Google AI Studio.
+    gemini_model:   str = Field(default="gemini-3.6-flash", validation_alias="GEMINI_MODEL")
 
     # --- Database ---
     # The app only ever connects as the SELECT-only role. Schema
