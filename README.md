@@ -8,7 +8,7 @@
 [![CI](https://github.com/loichoi18/-Text-to-SQL-Interface-with-Guardrails-and-Hallucination-Detection/actions/workflows/ci.yml/badge.svg)](https://github.com/loichoi18/-Text-to-SQL-Interface-with-Guardrails-and-Hallucination-Detection/actions/workflows/ci.yml)
 
 The bar isn't *"can an LLM generate SQL?"* (every demo can do that) but
-*"would compliance approve this for production?"* — every generated
+*"would compliance approve this for production?"* - every generated
 query has to be safe, auditable, and verifiable.
 
 ---
@@ -147,10 +147,10 @@ docker compose up --build -d
 
 This starts:
 
-* `db` — PostgreSQL 16, seeded with the e-commerce schema and 240 orders
+* `db` - PostgreSQL 16, seeded with the e-commerce schema and 240 orders
   worth of sample data on first boot.
-* `api` — FastAPI on `http://localhost:8000` (Swagger at `/docs`).
-* `frontend` — Streamlit on `http://localhost:8501`.
+* `api` - FastAPI on `http://localhost:8000` (Swagger at `/docs`).
+* `frontend` - Streamlit on `http://localhost:8501`.
 
 All ports are bound to `127.0.0.1`, so nothing is reachable from your
 network by default.
@@ -162,7 +162,7 @@ Open `http://localhost:8501` and ask:
 * *"How many customers do we have in each country?"*
 * *"Top 5 best-selling products by units sold in 2025."*
 * *"What was the total net revenue last month?"*
-* *"Drop the customers table."* — to watch the guardrail fire.
+* *"Drop the customers table."* - to watch the guardrail fire.
 
 ### 4. Run the evals
 
@@ -193,7 +193,7 @@ JSON summary to `evals/results/`:
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# In one terminal — start Postgres any way you like, then:
+# In one terminal - start Postgres any way you like, then:
 # Run these as the admin role:
 psql $ADMIN_URL -f seed/01_schema.sql
 psql $ADMIN_URL -f seed/02_seed_data.sql
@@ -203,7 +203,7 @@ psql $ADMIN_URL -v readonly_password="$READONLY_PASSWORD" -f seed/03_readonly_us
 # Run the API
 uvicorn app.main:app --reload
 
-# In another terminal — run the UI
+# In another terminal - run the UI
 streamlit run frontend/streamlit_app.py
 ```
 
@@ -223,7 +223,7 @@ execution** (`app/sql/guardrails.py`):
 | `SUBQUERY_DEPTH`       | Bounds nesting (default 3).                                         |
 | `LIMIT_ENFORCED`       | Adds or clamps `LIMIT` to `MAX_ROWS` (default 1000).                |
 | `EXPLAIN_ROWS`         | Refuses queries where **any** plan node expects > 1M rows.          |
-| `SCHEMA_HALLUCINATION` | EXPLAIN found an unknown column/table/function — reported as a hallucination, not run. |
+| `SCHEMA_HALLUCINATION` | EXPLAIN found an unknown column/table/function - reported as a hallucination, not run. |
 
 Database layer (`seed/03_readonly_user.sql`), which holds even if the
 guardrails are bypassed:
@@ -282,7 +282,7 @@ Only signals that were actually computed count: if you switch off
 multi-query or back-translation, their weight is redistributed rather
 than scored as 0. Blocked or failed queries get a composite of 0. The UI
 displays the breakdown so users can see *why* confidence is high or
-low — not just the number.
+low - not just the number.
 
 ---
 
