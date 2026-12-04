@@ -31,7 +31,7 @@ jobs:
       PGDATABASE: shop
       TEST_DATABASE_URL: postgresql+psycopg2://readonly_user:ci_readonly_pw@localhost:5432/shop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
