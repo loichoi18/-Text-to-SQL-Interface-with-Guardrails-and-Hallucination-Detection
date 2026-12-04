@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers: keep LF even on Windows
+# checkouts (core.autocrlf=true would turn them into CRLF and break them).
+*.sh text eol=lf
+Dockerfile text eol=lf
