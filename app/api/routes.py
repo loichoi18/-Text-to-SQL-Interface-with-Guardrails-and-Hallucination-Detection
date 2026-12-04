@@ -27,7 +27,7 @@ from app.api.models import (
     SchemaResponse,
     TableSummary,
 )
-from app.db.session import _get_admin_engine
+from app.db.session import _get_read_engine
 from app.llm.client import LLMClient
 from app.schema.filter import filter_relevant_tables
 from app.schema.introspector import SchemaInfo, introspect
@@ -52,7 +52,7 @@ _SCHEMA_CACHE: SchemaInfo | None = None
 def _get_schema() -> SchemaInfo:
     global _SCHEMA_CACHE
     if _SCHEMA_CACHE is None:
-        _SCHEMA_CACHE = introspect(_get_admin_engine())
+        _SCHEMA_CACHE = introspect(_get_read_engine())
     return _SCHEMA_CACHE
 
 

@@ -36,10 +36,9 @@ RESULTS_DIR = ROOT / "results"
 
 
 def _read_only_engine() -> "create_engine":
-    url = os.getenv(
-        "EVAL_DATABASE_URL",
-        "postgresql+psycopg2://readonly_user:readonly_pw@localhost:5432/shop",
-    )
+    url = os.getenv("EVAL_DATABASE_URL") or os.getenv("DATABASE_URL")
+    if not url:
+        raise SystemExit("Set EVAL_DATABASE_URL (or DATABASE_URL) to the read-only connection string.")
     return create_engine(url, future=True)
 
 

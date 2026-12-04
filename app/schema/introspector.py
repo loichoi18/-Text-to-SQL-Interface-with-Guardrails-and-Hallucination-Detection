@@ -111,8 +111,8 @@ def introspect(
 ) -> SchemaInfo:
     """Return a SchemaInfo for the given schema.
 
-    `engine` should be the admin engine when running on Postgres - it
-    needs visibility on pg_class statistics and column comments.
+    `engine` can be the SELECT-only engine: catalog metadata, column
+    comments and pg_class statistics are readable by any role.
     `schema` defaults to "public" for Postgres and None for SQLite.
     """
     if schema is None:
