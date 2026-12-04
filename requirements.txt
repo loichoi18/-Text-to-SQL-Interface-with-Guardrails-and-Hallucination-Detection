@@ -3,6 +3,10 @@
 
 # Core
 fastapi==0.165.1
+# FastAPI's built-in telemetry breaks with opentelemetry-api 1.46.0
+# (get_logger() signature change): every request raises a TypeError.
+# Keep 1.45.x until FastAPI ships a compatible release.
+opentelemetry-api==1.45.3
 uvicorn[standard]==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
