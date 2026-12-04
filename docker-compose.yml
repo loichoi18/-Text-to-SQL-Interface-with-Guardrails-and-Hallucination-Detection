@@ -34,8 +34,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env (Google AI Studio)}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.6-flash}
       # The API only ever holds the SELECT-only credentials. Schema
       # introspection also runs as readonly_user, so no superuser secret
       # lives in this container.

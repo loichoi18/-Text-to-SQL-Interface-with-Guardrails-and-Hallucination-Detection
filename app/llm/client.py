@@ -1,16 +1,23 @@
-"""Thin Anthropic client wrapper with structured-output helpers.
+"""Thin Google Gemini client wrapper with structured-output helpers.
 
-We use Anthropic's tool-use feature to enforce a JSON schema on the
-LLM output — that way the rest of the pipeline can rely on getting
-back a typed object instead of having to parse free text.
+We use Gemini's structured output (`response_mime_type="application/json"`
+plus a JSON schema) so the rest of the pipeline gets back a typed object
+instead of having to parse free text. The JSON is validated again with
+pydantic, so a malformed answer fails loudly instead of flowing on.
+
+Rate limits: the Gemini free tier allows only a handful of requests per
+minute. The SDK is configured to retry 429 / 5xx responses with
+exponential backoff, so short bursts (a query plus its validation calls,
+or the eval runner) slow down instead of failing.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-import anthropic
+from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
@@ -30,43 +37,53 @@ class GeneratedSQL(BaseModel):
     )
 
 
-# JSON schema for the tool-use call. Mirrors GeneratedSQL.
-GENERATE_SQL_TOOL_SCHEMA: dict[str, Any] = {
-    "name": "submit_sql_answer",
-    "description": "Submit a SQL answer to the user's natural-language question.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "sql":             {"type": "string"},
-            "explanation":     {"type": "string"},
-            "confidence":      {"type": "number", "minimum": 0, "maximum": 1},
-            "tables_used":     {"type": "array", "items": {"type": "string"}},
-            "columns_used":    {"type": "array", "items": {"type": "string"}},
-            "is_ambiguous":    {"type": "boolean"},
-            "interpretations": {"type": "array", "items": {"type": "string"}},
-        },
-        "required": ["sql", "explanation", "confidence", "tables_used"],
+# JSON schema for Gemini structured output. Mirrors GeneratedSQL.
+GENERATE_SQL_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "sql":             {"type": "string", "description": "SELECT or WITH query only, no semicolons."},
+        "explanation":     {"type": "string"},
+        "confidence":      {"type": "number", "minimum": 0, "maximum": 1},
+        "tables_used":     {"type": "array", "items": {"type": "string"}},
+        "columns_used":    {"type": "array", "items": {"type": "string"}},
+        "is_ambiguous":    {"type": "boolean"},
+        "interpretations": {"type": "array", "items": {"type": "string"}},
     },
+    "required": ["sql", "explanation", "confidence", "tables_used"],
 }
+
+# Retry rate-limited (429) and transient server errors with backoff.
+_RETRY = types.HttpRetryOptions(
+    attempts=6,
+    initial_delay=2.0,
+    max_delay=60.0,
+    exp_base=2.0,
+    http_status_codes=[429, 500, 502, 503, 504],
+)
 
 
 @dataclass
 class LLMClient:
-    api_key: str
+    api_key: str = field(repr=False)
     model:   str
-    _client: anthropic.Anthropic | None = None
+    _client: Any = field(default=None, repr=False)  # repr=False keeps the key out of logs
 
     def __post_init__(self) -> None:
-        self._client = anthropic.Anthropic(api_key=self.api_key)
+        if self._client is None:
+            self._client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(retry_options=_RETRY, timeout=120_000),
+            )
 
     @classmethod
     def from_settings(cls) -> "LLMClient":
         s = get_settings()
-        if not s.anthropic_api_key:
+        if not s.gemini_api_key:
             raise RuntimeError(
-                "ANTHROPIC_API_KEY is not set. Add it to your .env or environment."
+                "GEMINI_API_KEY is not set. Create a key in Google AI Studio "
+                "and add it to your .env."
             )
-        return cls(api_key=s.anthropic_api_key, model=s.anthropic_model)
+        return cls(api_key=s.gemini_api_key, model=s.gemini_model)
 
     # ------------------------------------------------------------------ #
     # Structured generation                                              #
@@ -76,31 +93,33 @@ class LLMClient:
         *,
         system: str,
         user: str,
-        max_tokens: int = 1500,
+        max_tokens: int = 4096,
+        temperature: float = 0.0,
     ) -> GeneratedSQL:
-        """Call the LLM and force structured output via tool use.
+        """Call Gemini and force a JSON answer that matches GENERATE_SQL_JSON_SCHEMA.
 
-        Sampling parameters (temperature, top_p) are no longer part of the
-        Anthropic SDK's Messages API (removed in SDK 1.0), so diversity for
-        the multi-query check comes from its system prompt, which asks for
-        a structurally different solution.
+        max_tokens is generous because on Gemini "thinking" models the
+        reasoning tokens count towards the output budget.
         """
-        assert self._client is not None
-        resp = self._client.messages.create(
+        resp = self._client.models.generate_content(
             model=self.model,
-            max_tokens=max_tokens,
-            system=system,
-            tools=[GENERATE_SQL_TOOL_SCHEMA],
-            tool_choice={"type": "tool", "name": "submit_sql_answer"},
-            messages=[{"role": "user", "content": user}],
+            contents=user,
+            config=types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=temperature,
+                max_output_tokens=max_tokens,
+                response_mime_type="application/json",
+                response_json_schema=GENERATE_SQL_JSON_SCHEMA,
+            ),
         )
-        for block in resp.content:
-            if getattr(block, "type", None) == "tool_use" and block.name == "submit_sql_answer":
-                payload = block.input
-                if isinstance(payload, str):
-                    payload = json.loads(payload)
-                return GeneratedSQL(**payload)
-        raise RuntimeError("LLM did not return a tool_use submit_sql_answer block.")
+        text = (resp.text or "").strip()
+        if not text:
+            raise RuntimeError("Gemini returned an empty response (possibly blocked by safety filters).")
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("Gemini did not return valid JSON for the SQL answer.") from exc
+        return GeneratedSQL(**payload)
 
     # ------------------------------------------------------------------ #
     # Free-text generation (for back-translation)                        #
@@ -110,16 +129,16 @@ class LLMClient:
         *,
         system: str,
         user: str,
-        max_tokens: int = 400,
+        max_tokens: int = 1024,
+        temperature: float = 0.0,
     ) -> str:
-        assert self._client is not None
-        resp = self._client.messages.create(
+        resp = self._client.models.generate_content(
             model=self.model,
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": user}],
+            contents=user,
+            config=types.GenerateContentConfig(
+                system_instruction=system,
+                temperature=temperature,
+                max_output_tokens=max_tokens,
+            ),
         )
-        for block in resp.content:
-            if getattr(block, "type", None) == "text":
-                return (block.text or "").strip()
-        return ""
+        return (resp.text or "").strip()

@@ -4,7 +4,7 @@
              unset, auth is disabled and a warning is logged at startup.
 * Rate limit - sliding one-minute window per client IP. Every /v1/query
              call costs several LLM requests, so an open endpoint is a
-             direct path to burning the Anthropic budget.
+             direct path to burning the Gemini quota / budget.
 
 Both are in-process and dependency-free, which is enough for a single
 API container. Behind several replicas, move the limiter to Redis or the

@@ -100,7 +100,7 @@ def query(req: QueryRequest) -> QueryResponse:
         raise HTTPException(status_code=503, detail="Database unavailable. Try again shortly.")
     try:
         llm = _get_llm()
-    except RuntimeError as exc:  # e.g. ANTHROPIC_API_KEY missing
+    except RuntimeError as exc:  # e.g. GEMINI_API_KEY missing
         raise HTTPException(status_code=503, detail=str(exc))
 
     filtered = filter_relevant_tables(schema, req.question)

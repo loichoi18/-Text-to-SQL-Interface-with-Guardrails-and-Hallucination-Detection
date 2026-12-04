@@ -12,7 +12,7 @@ to understand each module's responsibility.
      - keep top-K tables OR all tables if schema is small
 4. Prompt construction:
      SYSTEM_PROMPT + filtered schema + few-shot examples + question
-5. LLM generates structured output via Anthropic tool-use:
+5. LLM generates structured output via Gemini JSON-schema output:
      { sql, explanation, confidence, tables_used, columns_used,
        is_ambiguous, interpretations }
 6. SQL passes through guardrails:
@@ -45,7 +45,7 @@ to understand each module's responsibility.
 * `app/schema/filter.py` — embedding-based table relevance filter.
 * `app/llm/prompts.py` — every prompt the system emits, in one place
   (prompts are part of the safety surface area).
-* `app/llm/client.py` — Anthropic wrapper with tool-use structured
+* `app/llm/client.py` — Gemini wrapper with JSON-schema structured
   output and a free-text variant for back-translation.
 * `app/sql/validator.py` — sqlparse + sqlglot parse step.
 * `app/sql/guardrails.py` — the rule pipeline, including AST-aware
