@@ -88,7 +88,7 @@ query has to be safe, auditable, and verifiable.
 | Embeddings       | sentence-transformers (MiniLM-L6)   | Schema relevance + back-translation    |
 | API              | FastAPI                             | Production-grade serving               |
 | Frontend         | Streamlit                           | Single-file, polished demo UI          |
-| Tests            | pytest + GitHub Actions             | 65 unit + 13 Postgres integration tests |
+| Tests            | pytest + GitHub Actions             | 66 unit + 13 Postgres integration tests |
 | Container        | Docker + docker-compose             | DB + API + UI orchestrated             |
 
 ---
@@ -290,7 +290,7 @@ pip install -r requirements-dev.txt
 PYTHONPATH=. pytest tests/ -q
 ```
 
-* **Unit tests (65)** need no database or API key: guardrail rules
+* **Unit tests (66)** need no database or API key: guardrail rules
   (keywords, dangerous functions, system catalogs, SELECT INTO, row
   locks, subquery depth, LIMIT), sanity checks, multi-query agreement,
   confidence weighting, API auth and rate limiting.

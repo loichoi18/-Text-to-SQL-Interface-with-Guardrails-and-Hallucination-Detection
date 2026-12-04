@@ -55,3 +55,16 @@ def test_rate_limiter_blocks_after_limit() -> None:
     assert info.value.status_code == 429
     assert "Retry-After" in info.value.headers
     limiter.check("5.6.7.8", limit=3)  # other clients unaffected
+
+
+def test_query_returns_503_when_database_is_down(client, monkeypatch) -> None:
+    import app.api.routes as routes
+
+    def boom():
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(routes, "_SCHEMA_CACHE", None)
+    monkeypatch.setattr(routes, "introspect", lambda engine: boom())
+    r = client.post("/v1/query", headers={"X-API-Key": "test-key"}, json={"question": "how many customers"})
+    assert r.status_code == 503
+    assert "connection refused" not in r.text

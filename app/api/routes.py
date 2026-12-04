@@ -28,7 +28,7 @@ from app.api.models import (
     SchemaResponse,
     TableSummary,
 )
-from app.api.security import rate_limit_queries, require_api_key
+from app.api.security import rate_limit_feedback, rate_limit_queries, require_api_key
 from app.db.session import _get_read_engine
 from app.llm.client import LLMClient
 from app.schema.filter import filter_relevant_tables
@@ -93,8 +93,15 @@ def _to_multi_query_dataclass(mq: MultiQueryResponse):
 )
 def query(req: QueryRequest) -> QueryResponse:
     qid = uuid.uuid4().hex[:12]
-    schema = _get_schema()
-    llm = _get_llm()
+    try:
+        schema = _get_schema()
+    except Exception:
+        log.exception("schema introspection failed", extra={"qid": qid})
+        raise HTTPException(status_code=503, detail="Database unavailable. Try again shortly.")
+    try:
+        llm = _get_llm()
+    except RuntimeError as exc:  # e.g. ANTHROPIC_API_KEY missing
+        raise HTTPException(status_code=503, detail=str(exc))
 
     filtered = filter_relevant_tables(schema, req.question)
     log.info("query received", extra={
@@ -221,7 +228,11 @@ def query(req: QueryRequest) -> QueryResponse:
 
 @router.get("/schema", response_model=SchemaResponse, dependencies=[Depends(require_api_key)])
 def schema_endpoint() -> SchemaResponse:
-    schema = _get_schema()
+    try:
+        schema = _get_schema()
+    except Exception:
+        log.exception("schema introspection failed")
+        raise HTTPException(status_code=503, detail="Database unavailable. Try again shortly.")
     tables = []
     for t in schema.tables:
         cols = [
@@ -246,7 +257,7 @@ def history_endpoint() -> HistoryResponse:
     return HistoryResponse(items=[HistoryItem(**h) for h in list(_HISTORY)[-50:]])
 
 
-@router.post("/feedback", dependencies=[Depends(require_api_key), Depends(rate_limit_queries)])
+@router.post("/feedback", dependencies=[Depends(require_api_key), Depends(rate_limit_feedback)])
 def feedback_endpoint(req: FeedbackRequest) -> dict[str, Any]:
     _FEEDBACK.append({**req.model_dump(), "timestamp": datetime.now(timezone.utc).isoformat()})
     log.info("feedback received", extra={"query_id": req.query_id, "correct": req.correct})

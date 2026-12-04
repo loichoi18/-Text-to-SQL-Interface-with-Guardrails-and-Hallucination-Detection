@@ -61,8 +61,18 @@ class SlidingWindowRateLimiter:
 
 
 _query_limiter = SlidingWindowRateLimiter()
+_feedback_limiter = SlidingWindowRateLimiter()
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 def rate_limit_queries(request: Request) -> None:
-    client = request.client.host if request.client else "unknown"
-    _query_limiter.check(client, get_settings().rate_limit_per_minute)
+    _query_limiter.check(_client_key(request), get_settings().rate_limit_per_minute)
+
+
+def rate_limit_feedback(request: Request) -> None:
+    # Feedback is cheap (no LLM call), so it gets its own, looser budget
+    # instead of eating into the query budget.
+    _feedback_limiter.check(_client_key(request), get_settings().rate_limit_per_minute * 3)
