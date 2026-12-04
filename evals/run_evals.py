@@ -101,11 +101,18 @@ def _scalar_close(a: Any, b: Any) -> bool:
 
 
 def _post_query(api_base: str, question: str) -> dict[str, Any]:
-    r = requests.post(
-        f"{api_base}/v1/query",
-        json={"question": question, "enable_multi_query": False, "enable_back_translation": True},
-        timeout=120,
-    )
+    headers = {"X-API-Key": os.environ["API_KEY"]} if os.getenv("API_KEY") else {}
+    for _ in range(5):
+        r = requests.post(
+            f"{api_base}/v1/query",
+            json={"question": question, "enable_multi_query": False, "enable_back_translation": True},
+            headers=headers,
+            timeout=120,
+        )
+        if r.status_code != 429:
+            break
+        # Respect the API's rate limit instead of failing the case.
+        time.sleep(int(r.headers.get("Retry-After", "10")))
     r.raise_for_status()
     return r.json()
 

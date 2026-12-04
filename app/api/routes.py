@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.models import (
     BackTranslationResponse,
@@ -27,11 +28,12 @@ from app.api.models import (
     SchemaResponse,
     TableSummary,
 )
+from app.api.security import rate_limit_queries, require_api_key
 from app.db.session import _get_read_engine
 from app.llm.client import LLMClient
 from app.schema.filter import filter_relevant_tables
 from app.schema.introspector import SchemaInfo, introspect
-from app.sql.executor import ExecutionResult, run_safely
+from app.sql.executor import ExecutionResult, QueryExecutionError, run_safely
 from app.sql.generator import generate_alternative_sql, generate_sql
 from app.sql.guardrails import GuardrailViolation
 from app.sql.validator import SqlSyntaxError
@@ -44,8 +46,10 @@ log = logging.getLogger("api")
 
 router = APIRouter(prefix="/v1")
 
-_HISTORY: list[dict[str, Any]] = []
-_FEEDBACK: list[dict[str, Any]] = []
+# In-memory and bounded so a client can't grow them without limit.
+# (Roadmap: persist to Postgres.)
+_HISTORY: deque[dict[str, Any]] = deque(maxlen=200)
+_FEEDBACK: deque[dict[str, Any]] = deque(maxlen=1000)
 _SCHEMA_CACHE: SchemaInfo | None = None
 
 
@@ -82,7 +86,11 @@ def _to_multi_query_dataclass(mq: MultiQueryResponse):
     )
 
 
-@router.post("/query", response_model=QueryResponse)
+@router.post(
+    "/query",
+    response_model=QueryResponse,
+    dependencies=[Depends(require_api_key), Depends(rate_limit_queries)],
+)
 def query(req: QueryRequest) -> QueryResponse:
     qid = uuid.uuid4().hex[:12]
     schema = _get_schema()
@@ -96,9 +104,13 @@ def query(req: QueryRequest) -> QueryResponse:
 
     try:
         gen = generate_sql(llm, req.question, schema, filtered.tables)
-    except Exception as exc:
-        log.exception("sql generation failed")
-        raise HTTPException(status_code=500, detail=f"SQL generation failed: {exc}")
+    except Exception:
+        # Full error goes to the server log only; clients get a reference id.
+        log.exception("sql generation failed", extra={"qid": qid})
+        raise HTTPException(
+            status_code=502,
+            detail=f"SQL generation failed (query_id={qid}). See server logs.",
+        )
 
     blocked = False
     block_reason: GuardrailWarning | None = None
@@ -115,6 +127,12 @@ def query(req: QueryRequest) -> QueryResponse:
         block_reason = GuardrailWarning(rule="SQL_SYNTAX", message=str(exc))
         blocked = True
         log.warning("sql syntax invalid", extra={"qid": qid, "err": str(exc)})
+    except QueryExecutionError as exc:
+        # Passed the guardrails but the DB aborted it (e.g. timeout). Report
+        # it like a block instead of failing the whole request with a 500.
+        blocked = True
+        block_reason = GuardrailWarning(rule=exc.rule, message=exc.message)
+        log.warning("query execution failed", extra={"qid": qid, "rule": exc.rule})
 
     bt_resp: BackTranslationResponse | None = None
     sanity_findings: list[SanityFindingResponse] = []
@@ -166,6 +184,8 @@ def query(req: QueryRequest) -> QueryResponse:
         multi_query=(None if mq_resp is None else _to_multi_query_dataclass(mq_resp)),
         tables_used=gen.tables_used,
         candidate_tables=filtered.tables,
+        blocked=blocked,
+        block_rule=(block_reason.rule if block_reason else None),
     )
 
     response = QueryResponse(
@@ -199,7 +219,7 @@ def query(req: QueryRequest) -> QueryResponse:
     return response
 
 
-@router.get("/schema", response_model=SchemaResponse)
+@router.get("/schema", response_model=SchemaResponse, dependencies=[Depends(require_api_key)])
 def schema_endpoint() -> SchemaResponse:
     schema = _get_schema()
     tables = []
@@ -221,12 +241,12 @@ def schema_endpoint() -> SchemaResponse:
     return SchemaResponse(tables=tables)
 
 
-@router.get("/history", response_model=HistoryResponse)
+@router.get("/history", response_model=HistoryResponse, dependencies=[Depends(require_api_key)])
 def history_endpoint() -> HistoryResponse:
-    return HistoryResponse(items=[HistoryItem(**h) for h in _HISTORY[-50:]])
+    return HistoryResponse(items=[HistoryItem(**h) for h in list(_HISTORY)[-50:]])
 
 
-@router.post("/feedback")
+@router.post("/feedback", dependencies=[Depends(require_api_key), Depends(rate_limit_queries)])
 def feedback_endpoint(req: FeedbackRequest) -> dict[str, Any]:
     _FEEDBACK.append({**req.model_dump(), "timestamp": datetime.now(timezone.utc).isoformat()})
     log.info("feedback received", extra={"query_id": req.query_id, "correct": req.correct})

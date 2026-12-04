@@ -1,6 +1,8 @@
 """Tests for the validation layer (sanity, multi-query, confidence)."""
 from __future__ import annotations
 
+import pytest
+
 from app.sql.executor import ExecutionResult
 from app.validation.confidence import compute_confidence, schema_coverage_score
 from app.validation.multi_query import compare_results
@@ -98,3 +100,36 @@ def test_compute_confidence_combines_signals() -> None:
     )
     assert 0.0 <= score.composite <= 1.0
     assert score.syntax_validity == 1.0
+
+
+def test_disabled_signals_are_not_counted_as_zero() -> None:
+    from app.validation.back_translation import BackTranslationResult
+    from app.validation.multi_query import MultiQueryReport
+
+    sanity = check_results(_result([[1]]))
+    bt = BackTranslationResult(original_question="q", back_translation="q",
+                               similarity=1.0, aligned=True, threshold=0.6)
+    common = dict(syntax_ok=True, back_translation=bt, sanity=sanity,
+                  tables_used=["customers"], candidate_tables=["customers"])
+    with_mq = compute_confidence(
+        multi_query=MultiQueryReport(primary_rows=1, alternative_rows=1, agreement=1.0,
+                                     alternative_sql="SELECT 1"),
+        **common,
+    )
+    without_mq = compute_confidence(multi_query=None, **common)
+    # A perfect answer should not lose confidence just because the
+    # multi-query check was switched off.
+    assert with_mq.composite == pytest.approx(1.0)
+    assert without_mq.composite == pytest.approx(1.0)
+    assert any("weight redistributed" in n for n in without_mq.notes)
+
+
+def test_blocked_query_has_zero_confidence() -> None:
+    sanity = check_results(_result([]))
+    score = compute_confidence(
+        syntax_ok=True, back_translation=None, sanity=sanity, multi_query=None,
+        tables_used=["customers"], candidate_tables=["customers"],
+        blocked=True, block_rule="SCHEMA_HALLUCINATION",
+    )
+    assert score.composite == 0.0
+    assert any("does not exist" in n for n in score.notes)

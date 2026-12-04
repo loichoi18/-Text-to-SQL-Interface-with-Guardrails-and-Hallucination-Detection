@@ -20,9 +20,9 @@ class QueryRequest(BaseModel):
 
 
 class FeedbackRequest(BaseModel):
-    query_id: str
+    query_id: str = Field(min_length=1, max_length=32, pattern=r"^[0-9a-f]+$")
     correct: bool
-    note: str | None = None
+    note: str | None = Field(default=None, max_length=1000)
 
 
 # --- Response models ---

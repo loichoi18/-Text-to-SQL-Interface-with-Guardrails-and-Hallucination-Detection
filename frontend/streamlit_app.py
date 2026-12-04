@@ -13,6 +13,8 @@ import requests
 import streamlit as st
 
 API_BASE = os.getenv("API_BASE_URL", "http://localhost:8000")
+API_KEY  = os.getenv("API_KEY", "")
+HEADERS  = {"X-API-Key": API_KEY} if API_KEY else {}
 TIMEOUT  = 90
 
 
@@ -43,7 +45,7 @@ if "schema" not in st.session_state:
 
 def _fetch_schema() -> dict[str, Any] | None:
     try:
-        r = requests.get(f"{API_BASE}/v1/schema", timeout=TIMEOUT)
+        r = requests.get(f"{API_BASE}/v1/schema", headers=HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
         return r.json()
     except Exception as exc:
@@ -60,6 +62,7 @@ def _post_query(question: str, multi: bool, bt: bool) -> dict[str, Any] | None:
                 "enable_multi_query": multi,
                 "enable_back_translation": bt,
             },
+            headers=HEADERS,
             timeout=TIMEOUT,
         )
         r.raise_for_status()
@@ -74,6 +77,7 @@ def _post_feedback(query_id: str, correct: bool, note: str = "") -> None:
         requests.post(
             f"{API_BASE}/v1/feedback",
             json={"query_id": query_id, "correct": correct, "note": note},
+            headers=HEADERS,
             timeout=TIMEOUT,
         )
     except Exception as exc:

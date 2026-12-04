@@ -34,11 +34,16 @@ def create_app() -> FastAPI:
             "returned with a confidence score."
         ),
     )
+    if not settings.api_key:
+        logging.getLogger("security").warning(
+            "API_KEY is not set: /v1 endpoints are unauthenticated. "
+            "Set API_KEY before exposing this service beyond localhost."
+        )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=settings.cors_origin_list(),
         allow_methods=["GET", "POST"],
-        allow_headers=["*"],
+        allow_headers=["Content-Type", "X-API-Key"],
     )
     app.include_router(api_router)
 
