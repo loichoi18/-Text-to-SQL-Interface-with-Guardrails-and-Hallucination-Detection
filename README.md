@@ -132,7 +132,7 @@ text-to-sql-guardrails/
 ### 1. Clone and configure
 
 ```bash
-git clone <your-fork>
+git clone https://github.com/loichoi18/-Text-to-SQL-Interface-with-Guardrails-and-Hallucination-Detection
 cd text-to-sql-guardrails
 cp .env.example .env
 # Open .env and set GEMINI_API_KEY, POSTGRES_PASSWORD,
