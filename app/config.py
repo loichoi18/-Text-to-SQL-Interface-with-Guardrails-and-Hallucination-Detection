@@ -19,13 +19,11 @@ class Settings(BaseSettings):
     anthropic_model:   str = Field(default="claude-sonnet-4-5-20250929", validation_alias="ANTHROPIC_MODEL")
 
     # --- Database ---
-    database_url:       str = Field(
-        default="postgresql+psycopg2://readonly_user:readonly_pw@localhost:5432/shop",
+    # The app only ever connects as the SELECT-only role. Schema
+    # introspection uses it too, so no superuser credential is needed here.
+    database_url: str = Field(
+        default="postgresql+psycopg2://readonly_user:readonly_dev_only@localhost:5432/shop",
         validation_alias="DATABASE_URL",
-    )
-    admin_database_url: str = Field(
-        default="postgresql+psycopg2://shop_admin:admin_pw@localhost:5432/shop",
-        validation_alias="ADMIN_DATABASE_URL",
     )
 
     # --- Guardrails ---
@@ -38,6 +36,15 @@ class Settings(BaseSettings):
     api_host:  str = Field(default="0.0.0.0", validation_alias="API_HOST")
     api_port:  int = Field(default=8000,      validation_alias="API_PORT")
     log_level: str = Field(default="INFO",    validation_alias="LOG_LEVEL")
+
+    # --- API security ---
+    # Empty api_key disables auth (local experiments only; a warning is logged).
+    api_key:               str = Field(default="", validation_alias="API_KEY")
+    cors_origins:          str = Field(default="http://localhost:8501", validation_alias="CORS_ORIGINS")
+    rate_limit_per_minute: int = Field(default=20, validation_alias="RATE_LIMIT_PER_MINUTE")
+
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
 @lru_cache(maxsize=1)

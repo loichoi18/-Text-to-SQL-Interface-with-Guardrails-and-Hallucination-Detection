@@ -7,9 +7,12 @@ Five signals, each in [0, 1]:
   * multi_query        - agreement score between primary and alternative
   * schema_coverage    - did the query reference plausible tables for this question?
 
-The composite score is a weighted average of present signals. We
-return both the composite and the breakdown so the UI can show the
-user *why* confidence is what it is.
+The composite score is a weighted average of the signals that were
+actually computed: if a check is switched off (e.g. multi-query), its
+weight is redistributed instead of counting it as 0. A query that was
+blocked or failed to run gets a composite of 0. We return both the
+composite and the breakdown so the UI can show the user *why*
+confidence is what it is.
 """
 from __future__ import annotations
 
@@ -64,8 +67,10 @@ def compute_confidence(
     multi_query: Optional[MultiQueryReport],
     tables_used: list[str],
     candidate_tables: list[str],
+    blocked: bool = False,
+    block_rule: str | None = None,
 ) -> ConfidenceBreakdown:
-    syntax_score = 1.0 if syntax_ok else 0.0
+    syntax_score = 1.0 if (syntax_ok and not blocked) else 0.0
     bt_score = back_translation.similarity if back_translation else 0.0
     sanity_score = passes_to_score(sanity)
     mq_score = multi_query.agreement if multi_query else 0.0
@@ -78,9 +83,30 @@ def compute_confidence(
         "multi_query":      mq_score,
         "schema_coverage":  cov_score,
     }
-    composite = sum(WEIGHTS[k] * v for k, v in parts.items())
+    present = {
+        "syntax_validity":  True,
+        "back_translation": back_translation is not None,
+        "sanity_score":     True,
+        "multi_query":      multi_query is not None,
+        "schema_coverage":  True,
+    }
 
     notes: list[str] = []
+    if blocked:
+        # Nothing ran (or it was refused), so there is no answer to be
+        # confident about.
+        composite = 0.0
+        if block_rule == "SCHEMA_HALLUCINATION":
+            notes.append("Generated SQL referenced a column/table/function that does not exist.")
+        else:
+            notes.append(f"Query was not executed ({block_rule or 'blocked'}).")
+    else:
+        total_w = sum(WEIGHTS[k] for k, on in present.items() if on)
+        composite = sum(WEIGHTS[k] * parts[k] for k, on in present.items() if on) / total_w
+        skipped = [k for k, on in present.items() if not on]
+        if skipped:
+            notes.append(f"Not computed (weight redistributed): {', '.join(skipped)}.")
+
     if not syntax_ok:
         notes.append("SQL failed structural validation.")
     if back_translation and not back_translation.aligned:
@@ -88,7 +114,7 @@ def compute_confidence(
             f"Back-translated question diverges from the original "
             f"(similarity {back_translation.similarity:.2f} < {back_translation.threshold:.2f})."
         )
-    if not sanity.passed:
+    if not blocked and not sanity.passed:
         notes.append("Result-level sanity checks failed.")
     if multi_query and multi_query.agreement < 0.95:
         notes.append(

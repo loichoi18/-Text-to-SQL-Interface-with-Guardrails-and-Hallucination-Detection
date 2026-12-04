@@ -6,14 +6,20 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-shop}
       POSTGRES_USER: ${POSTGRES_USER:-shop_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin_pw}
+      # No default passwords: `docker compose up` fails fast until .env sets them.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+      READONLY_PASSWORD: ${READONLY_PASSWORD:?Set READONLY_PASSWORD in .env (see .env.example)}
+    # Bound to localhost only. Never publish Postgres on 0.0.0.0 — the admin
+    # role is a superuser. Remove this block entirely if you don't need psql
+    # access from the host.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./seed/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./seed/02_seed_data.sql:/docker-entrypoint-initdb.d/02_seed_data.sql:ro
-      - ./seed/03_readonly_user.sql:/docker-entrypoint-initdb.d/03_readonly_user.sql:ro
+      - ./seed/03_readonly_user.sh:/docker-entrypoint-initdb.d/03_readonly_user.sh:ro
+      - ./seed/03_readonly_user.sql:/seed/03_readonly_user.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-shop_admin} -d ${POSTGRES_DB:-shop}"]
       interval: 5s
@@ -28,17 +34,22 @@ services:
       db:
         condition: service_healthy
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY in .env}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
-      DATABASE_URL: postgresql+psycopg2://readonly_user:readonly_pw@db:5432/shop
-      ADMIN_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-shop_admin}:${POSTGRES_PASSWORD:-admin_pw}@db:5432/${POSTGRES_DB:-shop}
+      # The API only ever holds the SELECT-only credentials. Schema
+      # introspection also runs as readonly_user, so no superuser secret
+      # lives in this container.
+      DATABASE_URL: postgresql+psycopg2://readonly_user:${READONLY_PASSWORD:?Set READONLY_PASSWORD in .env}@db:5432/${POSTGRES_DB:-shop}
+      API_KEY: ${API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8501}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-20}
       MAX_ROWS: ${MAX_ROWS:-1000}
       MAX_SUBQUERY_DEPTH: ${MAX_SUBQUERY_DEPTH:-3}
       MAX_EXPLAIN_ROWS: ${MAX_EXPLAIN_ROWS:-1000000}
       QUERY_TIMEOUT_S: ${QUERY_TIMEOUT_S:-10}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
 
   frontend:
@@ -49,9 +60,15 @@ services:
       - api
     environment:
       API_BASE_URL: http://api:8000
+      API_KEY: ${API_KEY:-}
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     command: streamlit run frontend/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   postgres_data:

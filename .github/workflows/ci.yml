@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (unit + Postgres integration)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shop
+          POSTGRES_USER: shop_admin
+          POSTGRES_PASSWORD: ci_admin_pw
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shop_admin -d shop"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: shop_admin
+      PGPASSWORD: ci_admin_pw
+      PGDATABASE: shop
+      TEST_DATABASE_URL: postgresql+psycopg2://readonly_user:ci_readonly_pw@localhost:5432/shop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies (CPU-only torch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-dev.txt
+
+      - name: Seed database
+        run: |
+          psql -v ON_ERROR_STOP=1 -q -f seed/01_schema.sql
+          psql -v ON_ERROR_STOP=1 -q -f seed/02_seed_data.sql
+          psql -v ON_ERROR_STOP=1 -q -v readonly_password=ci_readonly_pw -f seed/03_readonly_user.sql
+
+      - name: Run tests
+        run: PYTHONPATH=. pytest tests -q
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pip-audit
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.txt --progress-spinner off

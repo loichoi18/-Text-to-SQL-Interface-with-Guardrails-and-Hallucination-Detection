@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app.config import get_settings
 from app.db.session import readonly_connection
@@ -22,7 +23,21 @@ from app.sql.guardrails import (
     GuardrailResult,
     GuardrailViolation,
     apply_guardrails,
+    db_error_message,
 )
+
+_QUERY_CANCELED = "57014"  # statement_timeout fired
+
+
+class QueryExecutionError(Exception):
+    """The query passed the guardrails but the database refused or aborted it
+    (timeout, permission denied, runtime error). Carries a short, safe
+    message for the API response."""
+
+    def __init__(self, rule: str, message: str) -> None:
+        super().__init__(f"[{rule}] {message}")
+        self.rule = rule
+        self.message = message
 
 
 @dataclass
@@ -42,10 +57,21 @@ def run_safely(sql: str, *, capture_explain: bool = True) -> ExecutionResult:
     LLM's SQL — this is the single chokepoint that touches the DB.
     """
     settings = get_settings()
-    with readonly_connection() as conn:
-        # Guardrails need a connection for EXPLAIN cost checks.
-        guardrail = apply_guardrails(sql, explain_conn=conn)
-        return _execute_validated(conn, guardrail, capture_explain=capture_explain)
+    try:
+        with readonly_connection() as conn:
+            # Guardrails need a connection for EXPLAIN cost checks.
+            guardrail = apply_guardrails(sql, explain_conn=conn)
+            return _execute_validated(conn, guardrail, capture_explain=capture_explain)
+    except DBAPIError as exc:
+        sqlstate = getattr(getattr(exc, "orig", None), "pgcode", None)
+        if sqlstate == _QUERY_CANCELED:
+            raise QueryExecutionError(
+                "QUERY_TIMEOUT",
+                f"Query was cancelled after {settings.query_timeout_s}s (statement_timeout).",
+            ) from exc
+        if sqlstate == "42501":
+            raise QueryExecutionError("PERMISSION_DENIED", db_error_message(exc)) from exc
+        raise QueryExecutionError("EXECUTION_ERROR", db_error_message(exc)) from exc
 
 
 def _execute_validated(conn, guardrail: GuardrailResult, *, capture_explain: bool) -> ExecutionResult:
@@ -56,7 +82,7 @@ def _execute_validated(conn, guardrail: GuardrailResult, *, capture_explain: boo
             for r in conn.execute(text(f"EXPLAIN {sql}")):
                 explain_lines.append(r[0])
         except Exception as exc:
-            explain_lines = [f"<EXPLAIN failed: {exc}>"]
+            explain_lines = [f"<EXPLAIN failed: {db_error_message(exc)}>"]
 
     start = time.perf_counter()
     result = conn.execute(text(sql))
@@ -93,4 +119,4 @@ def _to_jsonable(v: Any) -> Any:
     return str(v)
 
 
-__all__ = ["ExecutionResult", "run_safely", "GuardrailViolation"]
+__all__ = ["ExecutionResult", "run_safely", "GuardrailViolation", "QueryExecutionError"]
