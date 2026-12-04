@@ -16,8 +16,9 @@ to understand each module's responsibility.
      { sql, explanation, confidence, tables_used, columns_used,
        is_ambiguous, interpretations }
 6. SQL passes through guardrails:
-     parse_sql() → STATEMENT_TYPE → FORBIDDEN_KEYWORD → SUBQUERY_DEPTH
-     → LIMIT_ENFORCED → EXPLAIN_ROWS
+     parse_sql() → STATEMENT_TYPE → FORBIDDEN_KEYWORD → FORBIDDEN_FUNCTION
+     → SYSTEM_CATALOG → SUBQUERY_DEPTH → LIMIT_ENFORCED → EXPLAIN_ROWS
+     (unknown identifiers during EXPLAIN → SCHEMA_HALLUCINATION)
    Any failure short-circuits with a structured BlockedResponse.
 7. Validated SQL runs inside a READ ONLY transaction against the
    readonly_user role. Statement timeout enforced. Always rolled back.
@@ -63,13 +64,19 @@ to understand each module's responsibility.
 
 | Threat                                            | Mitigation                                |
 | ------------------------------------------------- | ----------------------------------------- |
-| LLM emits DROP/DELETE                             | `FORBIDDEN_KEYWORD` regex over stripped SQL. |
+| LLM emits DROP/DELETE                             | `FORBIDDEN_KEYWORD` sweep over SQL tokens. |
 | LLM smuggles DDL inside a CTE                     | sqlglot AST inspects nested expressions. |
 | LLM emits multi-statement SQL                     | sqlparse statement count check.           |
-| LLM emits a query that scans a billion rows       | EXPLAIN row-cost gate.                    |
-| Guardrail bypassed (regex evaded somehow)         | DB user has SELECT-only privileges.       |
-| Query has unintended side effect (function call)  | Read-only transaction, always rolled back.|
-| Long-running query                                | `statement_timeout` set at session scope. |
+| `SELECT INTO` / `FOR UPDATE`                      | `STATEMENT_TYPE` AST checks; read-only transaction. |
+| Server functions (`set_config`, `pg_terminate_backend`, `pg_sleep`, advisory locks, file access) | `FORBIDDEN_FUNCTION` + `REVOKE EXECUTE` at the DB. |
+| Reading roles, settings, other sessions' SQL      | `SYSTEM_CATALOG` rule.                    |
+| Query that scans a billion rows                   | EXPLAIN gate on the largest per-node estimate. |
+| Session state leaking via pooled connections      | `DISCARD ALL` on every connection return. |
+| Guardrail bypassed                                | DB user has SELECT-only privileges.       |
+| Long-running query                                | `statement_timeout` per transaction and per role. |
+| Leaked superuser credentials                      | API container only holds the read-only URL; Postgres bound to localhost. |
+| Cost abuse of the LLM key                         | API key + per-client rate limit.          |
+| Personal data in prompts                          | Only enum-like, non-PII columns are sampled. |
 
 ## Why these guardrails are not enough on their own
 
