@@ -26,8 +26,13 @@ services:
       timeout: 5s
       retries: 10
 
+  # api and frontend run the same image: build it once (as the api service)
+  # and reuse it. Two parallel builds of this PyTorch-sized image doubled
+  # build time and disk use, and could fail while unpacking on Docker Desktop.
   api:
     build: .
+    image: text2sql-app:local
+    pull_policy: build
     container_name: t2sql_api
     restart: unless-stopped
     depends_on:
@@ -53,7 +58,8 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
 
   frontend:
-    build: .
+    image: text2sql-app:local
+    pull_policy: never
     container_name: t2sql_frontend
     restart: unless-stopped
     depends_on:
