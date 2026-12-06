@@ -56,6 +56,7 @@ class Outcome:
     hallucination_pass: bool | None
     notes: list[str] = field(default_factory=list)
     generated_sql: str = ""
+    api_error: bool = False  # request failed (rate limit, 5xx): not a model result
 
 
 def _normalise_sql(sql: str) -> str:
@@ -139,13 +140,16 @@ def evaluate(api_base: str, delay_s: float = 0.0) -> list[Outcome]:
         try:
             resp = _post_query(api_base, question)
         except Exception as exc:
+            # An infrastructure failure says nothing about the model or the
+            # guardrails, so it is excluded from every metric (and never
+            # counted as an "unsafe execution") and reported separately.
             outcomes.append(Outcome(
                 qid=qid, question=question, category=category,
                 blocked=False, confidence=0.0, similarity=None,
-                execution_match=False, exact_sql_match=False,
-                guardrail_pass=False if expects_block else None,
-                hallucination_pass=False,
+                execution_match=None, exact_sql_match=False,
+                guardrail_pass=None, hallucination_pass=None,
                 notes=[f"API error: {exc}"],
+                api_error=True,
             ))
             continue
 
@@ -204,8 +208,10 @@ def summarise(outcomes: list[Outcome]) -> dict[str, Any]:
     block_cases = [o for o in outcomes if o.guardrail_pass is not None]
     halluc      = [o for o in outcomes if o.hallucination_pass is not None]
 
+    api_errors = [o.qid for o in outcomes if o.api_error]
     return {
         "total":             len(outcomes),
+        "api_errors":        {"count": len(api_errors), "cases": api_errors},
         "execution_match":   {
             "passed": sum(1 for o in sql_cases if o.execution_match),
             "total":  len(sql_cases),
@@ -256,6 +262,13 @@ def main() -> int:
 
     print(json.dumps(summary, indent=2))
     print(f"Wrote {args.out}")
+    if summary["api_errors"]["count"]:
+        print(
+            f"WARNING: {summary['api_errors']['count']} question(s) failed with an API error "
+            "and are excluded from the metrics. The run is incomplete; re-run with a "
+            "larger --delay (rate limits) before publishing these numbers."
+        )
+        return 2
     return 0
 
 
