@@ -169,9 +169,14 @@ Open `http://localhost:8501` and ask:
 ```bash
 docker compose exec api python evals/run_evals.py
 # On the Gemini free tier, space the questions out to stay under the
-# per-minute limit:
-docker compose exec api python evals/run_evals.py --delay 10
+# per-minute limit (each question makes ~2 LLM calls):
+docker compose exec api python evals/run_evals.py --delay 15
 ```
+
+Questions that fail with an API error (rate limit, 5xx) are excluded from
+every metric, listed under `api_errors`, and make the runner exit with
+code 2, so an incomplete run is never mistaken for model or guardrail
+failures.
 
 The runner sends all 52 golden questions through the API and writes a
 JSON summary to `evals/results/`:
